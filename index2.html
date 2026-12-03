@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Binance vs BTC</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+  body { background: #09090b; color: #f4f4f5; padding: 12px; min-height: 100vh; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  h1 { font-size: .95rem; font-weight: 700; }
+  .meta { font-size: .72rem; color: #a1a1aa; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+  .card { background: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 12px; }
+  .label { font-size: .72rem; color: #a1a1aa; text-transform: uppercase; letter-spacing: .5px; }
+  .val { font-size: 1.45rem; font-weight: 700; margin: 4px 0 2px; }
+  .sub { font-size: .78rem; color: #a1a1aa; }
+  .up { color: #22c55e; }
+  .down { color: #ef4444; }
+  .wallets { margin-top: 8px; background: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 10px 12px; }
+  .row { display: flex; justify-content: space-between; font-size: .82rem; padding: 5px 0; border-bottom: 1px solid #27272a; }
+  .row:last-child { border: 0; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <h1>Binance vs Bitcoin</h1>
+    <div class="meta" id="syncTime">Cargando...</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Bitcoin (Tiempo real)</div>
+      <div class="val" id="btcUsd">--</div>
+      <div class="sub"><span id="btcClp">--</span> · <span id="btcChg">--</span></div>
+    </div>
+
+    <div class="card">
+      <div class="label">Mi Saldo en Binance</div>
+      <div class="val" id="balUsd">--</div>
+      <div class="sub"><span id="balClp">--</span> · <span id="balBtc">-- BTC</span></div>
+    </div>
+
+    <div class="card">
+      <div class="label">Comparativa vs Inversión</div>
+      <div class="val" id="pnlUsd">--</div>
+      <div class="sub" id="pnlSub">Ajusta tu inversión en B1</div>
+    </div>
+  </div>
+
+  <div class="wallets">
+    <div class="label" style="margin-bottom:4px;">Desglose por billetera</div>
+    <div id="walletList"><div class="sub">Esperando datos...</div></div>
+  </div>
+
+<script>
+const SHEET_URL = "PEGA_TU_URL_DE_APPS_SCRIPT_EXEC";
+
+let clpRate = 950;
+let liveBtc = 0;
+let sheetData = null;
+
+const fmtUsd = (n) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtClp = (n) => "$" + Math.round(n).toLocaleString("es-CL") + " CLP";
+
+async function fetchClp() {
+  try {
+    const r = await fetch("https://open.er-api.com/v6/latest/USD");
+    const d = await r.json();
+    if (d.rates && d.rates.CLP) clpRate = d.rates.CLP;
+  } catch {}
+}
+
+async function fetchBtc() {
+  try {
+    const r = await fetch("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCUSDT", { cache: "no-store" });
+    const d = await r.json();
+    liveBtc = parseFloat(d.lastPrice);
+    const chg = parseFloat(d.priceChangePercent);
+
+    document.getElementById("btcUsd").textContent = fmtUsd(liveBtc);
+    document.getElementById("btcClp").textContent = fmtClp(liveBtc * clpRate);
+    const chgEl = document.getElementById("btcChg");
+    chgEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}% (24h)`;
+    chgEl.className = chg >= 0 ? "up" : "down";
+    renderBalance();
+  } catch {}
+}
+
+async function fetchSheet() {
+  try {
+    const r = await fetch(`${SHEET_URL}?t=${Date.now()}`, { cache: "no-store" });
+    sheetData = await r.json();
+    renderBalance();
+  } catch {}
+}
+
+function renderBalance() {
+  if (!sheetData || !sheetData.snapshot) return;
+  const s = sheetData.snapshot;
+  const inv = sheetData.investedUsd || 0;
+
+  // Usa el saldo en USD sincronizado y muestra su equivalencia actual en BTC
+  const balUsd = s.totalUsd;
+  const eqBtc = liveBtc > 0 ? (balUsd / liveBtc) : s.totalBtc;
+
+  document.getElementById("syncTime").textContent = `Sync: ${s.updatedAt}`;
+  document.getElementById("balUsd").textContent = fmtUsd(balUsd);
+  document.getElementById("balClp").textContent = fmtClp(balUsd * clpRate);
+  document.getElementById("balBtc").textContent = `${eqBtc.toFixed(6)} BTC`;
+
+  const pnlEl = document.getElementById("pnlUsd");
+  if (inv > 0) {
+    const diff = balUsd - inv;
+    const pct = (diff / inv) * 100;
+    pnlEl.textContent = `${diff >= 0 ? "+" : ""}${fmtUsd(diff)}`;
+    pnlEl.className = "val " + (diff >= 0 ? "up" : "down");
+    document.getElementById("pnlSub").textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% sobre ${fmtUsd(inv)} invertidos`;
+  } else {
+    pnlEl.textContent = "--";
+    pnlEl.className = "val";
+    document.getElementById("pnlSub").textContent = "Escribe tu inversión en celda B1";
+  }
+
+  const list = document.getElementById("walletList");
+  list.innerHTML = (s.wallets || []).map(w =>
+    `<div class="row"><span>${w.name}</span><span>${fmtUsd(w.usd)} (${w.btc} BTC)</span></div>`
+  ).join("") || `<div class="sub">Sin saldos mayores a 0</div>`;
+}
+
+fetchClp();
+fetchBtc();
+fetchSheet();
+setInterval(fetchBtc, 5000);      // Precio BTC en vivo cada 5 segundos
+setInterval(fetchSheet, 60000);   // Saldo desde Sheets cada 1 minuto
+setInterval(fetchClp, 600000);    // Dólar a CLP cada 10 minutos
+</script>
+</body>
+</html>
