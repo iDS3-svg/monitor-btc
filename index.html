@@ -4,21 +4,46 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Binance vs BTC</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
   body { background: #09090b; color: #f4f4f5; padding: 12px; min-height: 100vh; }
   .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   h1 { font-size: .95rem; font-weight: 700; }
   .meta { font-size: .72rem; color: #a1a1aa; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; }
   .card { background: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 12px; }
-  .label { font-size: .72rem; color: #a1a1aa; text-transform: uppercase; letter-spacing: .5px; }
-  .val { font-size: 1.45rem; font-weight: 700; margin: 4px 0 2px; }
-  .sub { font-size: .78rem; color: #a1a1aa; }
+  .label { font-size: .7rem; color: #a1a1aa; text-transform: uppercase; letter-spacing: .5px; }
+  .val { font-size: 1.38rem; font-weight: 700; margin: 4px 0 2px; }
+  .sub { font-size: .76rem; color: #a1a1aa; }
   .up { color: #22c55e; }
   .down { color: #ef4444; }
-  .wallets { margin-top: 8px; background: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 10px 12px; }
-  .row { display: flex; justify-content: space-between; font-size: .82rem; padding: 5px 0; border-bottom: 1px solid #27272a; }
+
+  .chart-card {
+    margin-top: 8px; background: #18181b; border: 1px solid #27272a;
+    border-radius: 12px; padding: 12px;
+  }
+  .chart-head {
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+  }
+  .period-impact { font-size: .82rem; font-weight: 600; }
+  .tf-group { display: flex; gap: 4px; }
+  .tf-btn {
+    background: #27272a; color: #a1a1aa; border: 0; border-radius: 6px;
+    padding: 4px 9px; font-size: .72rem; font-weight: 600; cursor: pointer;
+  }
+  .tf-btn.active { background: #f4f4f5; color: #09090b; }
+  .chart-wrap { position: relative; height: 220px; width: 100%; }
+
+  .wallets {
+    margin-top: 8px; background: #18181b; border: 1px solid #27272a;
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .row {
+    display: flex; justify-content: space-between; font-size: .8rem;
+    padding: 5px 0; border-bottom: 1px solid #27272a;
+  }
   .row:last-child { border: 0; }
 </style>
 </head>
@@ -36,7 +61,7 @@
     </div>
 
     <div class="card">
-      <div class="label">Mi Saldo en Binance</div>
+      <div class="label">Mi Saldo (Reflejado en vivo)</div>
       <div class="val" id="balUsd">--</div>
       <div class="sub"><span id="balClp">--</span> · <span id="balBtc">-- BTC</span></div>
     </div>
@@ -48,6 +73,24 @@
     </div>
   </div>
 
+  <div class="chart-card">
+    <div class="chart-head">
+      <div>
+        <div class="label">Evolución BTC y efecto en tu dinero</div>
+        <div class="period-impact" id="periodImpact">Cargando gráfico...</div>
+      </div>
+      <div class="tf-group" id="tfGroup">
+        <button class="tf-btn" data-tf="1H">1H</button>
+        <button class="tf-btn active" data-tf="24H">24H</button>
+        <button class="tf-btn" data-tf="7D">7D</button>
+        <button class="tf-btn" data-tf="30D">30D</button>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="btcChart"></canvas>
+    </div>
+  </div>
+
   <div class="wallets">
     <div class="label" style="margin-bottom:4px;">Desglose por billetera</div>
     <div id="walletList"><div class="sub">Esperando datos...</div></div>
@@ -56,12 +99,35 @@
 <script>
 const SHEET_URL = "https://script.google.com/macros/s/AKfycbylwAP92rS0yCeHTMl7iEkw_o2EuOYev2-yn6JTqT1U9mz9-ihL6YETk69aHS031gw0-Q/exec";
 
+const TIMEFRAMES = {
+  "1H":  { interval: "1m",  limit: 60,  fmt: "time" },
+  "24H": { interval: "15m", limit: 96,  fmt: "time" },
+  "7D":  { interval: "2h",  limit: 84,  fmt: "date" },
+  "30D": { interval: "6h",  limit: 120, fmt: "date" }
+};
+
 let clpRate = 950;
 let liveBtc = 0;
 let sheetData = null;
+let currentTf = "24H";
+let chartLabels = [];
+let btcSeries = [];
+let chart = null;
 
 const fmtUsd = (n) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtClp = (n) => "$" + Math.round(n).toLocaleString("es-CL") + " CLP";
+
+function formatLabel(ms, mode) {
+  const d = new Date(ms);
+  if (mode === "time") {
+    return d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit" });
+}
+
+function getTotalBtc() {
+  return (sheetData && sheetData.snapshot) ? Number(sheetData.snapshot.totalBtc || 0) : 0;
+}
 
 async function fetchClp() {
   try {
@@ -69,6 +135,24 @@ async function fetchClp() {
     const d = await r.json();
     if (d.rates && d.rates.CLP) clpRate = d.rates.CLP;
   } catch {}
+}
+
+async function fetchKlines(tf) {
+  currentTf = tf;
+  const cfg = TIMEFRAMES[tf];
+  try {
+    const url = `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=${cfg.interval}&limit=${cfg.limit}`;
+    const r = await fetch(url, { cache: "no-store" });
+    const rows = await r.json();
+    chartLabels = rows.map(x => formatLabel(x[0], cfg.fmt));
+    btcSeries = rows.map(x => parseFloat(x[4]));
+    if (liveBtc > 0 && btcSeries.length > 0) {
+      btcSeries[btcSeries.length - 1] = liveBtc;
+    }
+    updateChart();
+  } catch {
+    document.getElementById("periodImpact").textContent = "Error al cargar el gráfico";
+  }
 }
 
 async function fetchBtc() {
@@ -83,6 +167,11 @@ async function fetchBtc() {
     const chgEl = document.getElementById("btcChg");
     chgEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}% (24h)`;
     chgEl.className = chg >= 0 ? "up" : "down";
+
+    if (btcSeries.length > 0) {
+      btcSeries[btcSeries.length - 1] = liveBtc;
+      updateChart(true);
+    }
     renderBalance();
   } catch {}
 }
@@ -92,6 +181,7 @@ async function fetchSheet() {
     const r = await fetch(`${SHEET_URL}?t=${Date.now()}`, { cache: "no-store" });
     sheetData = await r.json();
     renderBalance();
+    updateChart();
   } catch {}
 }
 
@@ -99,15 +189,15 @@ function renderBalance() {
   if (!sheetData || !sheetData.snapshot) return;
   const s = sheetData.snapshot;
   const inv = sheetData.investedUsd || 0;
+  const totalBtc = getTotalBtc();
 
-  // Usa el saldo en USD sincronizado y muestra su equivalencia actual en BTC
-  const balUsd = s.totalUsd;
-  const eqBtc = liveBtc > 0 ? (balUsd / liveBtc) : s.totalBtc;
+  // Recalcula el saldo en vivo multiplicando tu equivalencia en BTC por el precio actual
+  const balUsd = liveBtc > 0 ? (totalBtc * liveBtc) : s.totalUsd;
 
   document.getElementById("syncTime").textContent = `Sync: ${s.updatedAt}`;
   document.getElementById("balUsd").textContent = fmtUsd(balUsd);
   document.getElementById("balClp").textContent = fmtClp(balUsd * clpRate);
-  document.getElementById("balBtc").textContent = `${eqBtc.toFixed(6)} BTC`;
+  document.getElementById("balBtc").textContent = `${totalBtc.toFixed(6)} BTC`;
 
   const pnlEl = document.getElementById("pnlUsd");
   if (inv > 0) {
@@ -123,17 +213,140 @@ function renderBalance() {
   }
 
   const list = document.getElementById("walletList");
-  list.innerHTML = (s.wallets || []).map(w =>
-    `<div class="row"><span>${w.name}</span><span>${fmtUsd(w.usd)} (${w.btc} BTC)</span></div>`
-  ).join("") || `<div class="sub">Sin saldos mayores a 0</div>`;
+  list.innerHTML = (s.wallets || []).map(w => {
+    const liveWalletUsd = liveBtc > 0 ? (w.btc * liveBtc) : w.usd;
+    return `<div class="row"><span>${w.name}</span><span>${fmtUsd(liveWalletUsd)} (${w.btc} BTC)</span></div>`;
+  }).join("") || `<div class="sub">Sin saldos mayores a 0</div>`;
 }
 
+function updateChart(silent = false) {
+  if (btcSeries.length < 2) return;
+
+  const first = btcSeries[0];
+  const last = btcSeries[btcSeries.length - 1];
+  const pct = ((last - first) / first) * 100;
+  const isUp = last >= first;
+  const color = isUp ? "#22c55e" : "#ef4444";
+  const fill = isUp ? "rgba(34, 197, 94, 0.14)" : "rgba(239, 68, 68, 0.14)";
+
+  const totalBtc = getTotalBtc();
+  const balSeries = btcSeries.map(p => Number((p * totalBtc).toFixed(2)));
+  const moneyDiff = (last - first) * totalBtc;
+
+  const impactEl = document.getElementById("periodImpact");
+  const sign = isUp ? "+" : "";
+  if (totalBtc > 0) {
+    impactEl.innerHTML = `<span class="${isUp ? "up" : "down"}">BTC ${sign}${pct.toFixed(2)}% · Tu saldo: ${sign}${fmtUsd(moneyDiff)} (${sign}${fmtClp(moneyDiff * clpRate)})</span> en ${currentTf}`;
+  } else {
+    impactEl.innerHTML = `<span class="${isUp ? "up" : "down"}">BTC ${sign}${pct.toFixed(2)}%</span> en ${currentTf}`;
+  }
+
+  if (!chart) {
+    const ctx = document.getElementById("btcChart").getContext("2d");
+    chart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: chartLabels,
+        datasets: [
+          {
+            label: "BTC",
+            data: btcSeries,
+            yAxisID: "y",
+            borderColor: color,
+            backgroundColor: fill,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.25,
+            pointRadius: 0,
+            pointHoverRadius: 4
+          },
+          {
+            label: "Saldo",
+            data: balSeries,
+            yAxisID: "y1",
+            borderColor: "transparent",
+            pointRadius: 0,
+            pointHoverRadius: 0
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: "#09090b",
+            borderColor: "#27272a",
+            borderWidth: 1,
+            titleColor: "#a1a1aa",
+            bodyColor: "#f4f4f5",
+            callbacks: {
+              label: (ctx) => {
+                if (ctx.datasetIndex === 0) {
+                  return ` BTC: ${fmtUsd(ctx.parsed.y)}`;
+                }
+                const usd = ctx.parsed.y;
+                return ` Tu dinero: ${fmtUsd(usd)} (${fmtClp(usd * clpRate)})`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: "#71717a", maxTicksLimit: 6, font: { size: 10 } },
+            grid: { display: false }
+          },
+          y: {
+            position: "left",
+            ticks: {
+              color: "#a1a1aa",
+              font: { size: 10 },
+              callback: (v) => "$" + Math.round(v).toLocaleString("en-US")
+            },
+            grid: { color: "rgba(39, 39, 42, 0.6)" }
+          },
+          y1: {
+            position: "right",
+            display: totalBtc > 0,
+            ticks: {
+              color: color,
+              font: { size: 10 },
+              callback: (v) => "$" + Number(v).toFixed(2)
+            },
+            grid: { drawOnChartArea: false }
+          }
+        }
+      }
+    });
+  } else {
+    chart.data.labels = chartLabels;
+    chart.data.datasets[0].data = btcSeries;
+    chart.data.datasets[0].borderColor = color;
+    chart.data.datasets[0].backgroundColor = fill;
+    chart.data.datasets[1].data = balSeries;
+    chart.options.scales.y1.display = totalBtc > 0;
+    chart.options.scales.y1.ticks.color = color;
+    chart.update(silent ? "none" : "default");
+  }
+}
+
+document.getElementById("tfGroup").addEventListener("click", (e) => {
+  const btn = e.target.closest(".tf-btn");
+  if (!btn) return;
+  document.querySelectorAll(".tf-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  fetchKlines(btn.dataset.tf);
+});
+
 fetchClp();
-fetchBtc();
 fetchSheet();
-setInterval(fetchBtc, 5000);      // Precio BTC en vivo cada 5 segundos
-setInterval(fetchSheet, 60000);   // Saldo desde Sheets cada 1 minuto
-setInterval(fetchClp, 600000);    // Dólar a CLP cada 10 minutos
+fetchKlines("24H").then(fetchBtc);
+setInterval(fetchBtc, 5000);       // Último punto del gráfico y precios cada 5s
+setInterval(() => fetchKlines(currentTf), 60000); // Refresca velas cada 1 min
+setInterval(fetchSheet, 60000);    // Saldo desde Google Sheets cada 1 min
+setInterval(fetchClp, 600000);     // Dólar a CLP cada 10 min
 </script>
 </body>
 </html>
