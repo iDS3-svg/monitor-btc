@@ -188,10 +188,10 @@ async function fetchSheet() {
 function renderBalance() {
   if (!sheetData || !sheetData.snapshot) return;
   const s = sheetData.snapshot;
-  const inv = sheetData.investedUsd || 0;
+  const inv = Number(sheetData.investedUsd || 0);
+  const ret = Number(sheetData.withdrawnUsd || 0);
   const totalBtc = getTotalBtc();
 
-  // Recalcula el saldo en vivo multiplicando tu equivalencia en BTC por el precio actual
   const balUsd = liveBtc > 0 ? (totalBtc * liveBtc) : s.totalUsd;
 
   document.getElementById("syncTime").textContent = `Sync: ${s.updatedAt}`;
@@ -201,15 +201,16 @@ function renderBalance() {
 
   const pnlEl = document.getElementById("pnlUsd");
   if (inv > 0) {
-    const diff = balUsd - inv;
+    const diff = (balUsd + ret) - inv;
     const pct = (diff / inv) * 100;
-    pnlEl.textContent = `${diff >= 0 ? "+" : ""}${fmtUsd(diff)}`;
+    pnlEl.textContent = `${diff >= 0 ? "+" : ""}${fmtUsd(diff)} (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)`;
     pnlEl.className = "val " + (diff >= 0 ? "up" : "down");
-    document.getElementById("pnlSub").textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% sobre ${fmtUsd(inv)} invertidos`;
+    document.getElementById("pnlSub").textContent =
+      `Inv: ${fmtUsd(inv)} · Ret: ${fmtUsd(ret)} · ${diff >= 0 ? "+" : ""}${fmtClp(diff * clpRate)}`;
   } else {
     pnlEl.textContent = "--";
     pnlEl.className = "val";
-    document.getElementById("pnlSub").textContent = "Escribe tu inversión en celda B1";
+    document.getElementById("pnlSub").textContent = "Escribe tu inversión en B1 y retiros en D1";
   }
 
   const list = document.getElementById("walletList");
